@@ -37,7 +37,10 @@ const stacks = computed(() => stackGroups(sortedCards.value));
 const { stage, compact } = useStage();
 
 const CARD_ASPECT = 116 / 159;
-const cardHeight = computed(() => (compact.value ? stage.h * 0.23 : 138));
+// 必须与 style.css 的 --card-h-large 保持一致，否则间距按旧牌高算会把牌挤成一团。
+const cardHeight = computed(() =>
+  compact.value ? stage.h * 0.23 : Math.min(138, stage.h * 0.19),
+);
 const cardWidth = computed(() => cardHeight.value * CARD_ASPECT);
 const dupStep = computed(() => cardHeight.value * (compact.value ? 0.22 : 0.2));
 

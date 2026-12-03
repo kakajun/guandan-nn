@@ -18,7 +18,8 @@
      2026-12-03：整体再缩到原来的 2/3（原 86/130/230），视觉上不再压手牌区。 */
   --card-h-small: 46px;
   --card-h-normal: 72px;
-  --card-h-large: 138px;
+  /* 牌高按舞台高度自适应：600px 高的桌面窗口里固定 138px 会把底部手牌顶出视口 */
+  --card-h-large: min(138px, calc(var(--app-h, 100vh) * 0.19));
   /* 四人牌桌的出牌区要同时容纳三个座位，牌面比三人跑得快略小 */
   --card-h-played: 78px;
   --card-step-played: 14px;

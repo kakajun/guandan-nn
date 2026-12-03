@@ -26,11 +26,24 @@ const props = defineProps<{
 }>();
 
 const count = computed(() => props.player?.cardsCount ?? 0);
-const backCards = computed(() => Array.from({ length: Math.min(count.value, 27) }, (_, i) => i + 1));
 const backWidth = computed(() => (props.compact ? 26 : props.center ? 34 : 42));
 const backHeight = computed(() => (props.compact ? 36 : props.center ? 48 : 58));
 const backStep = computed(() => (props.compact ? 5 : 7));
 const avatarHeight = computed(() => (props.compact ? 74 : props.center ? 130 : 170));
+
+/**
+ * 牌背堆叠高度上限。
+ * 27 张按 7px 逐张叠会撑到 240px，把 600px 高的桌面视口挤爆，
+ * 导致底部手牌被裁掉；这里只画放得下的张数，视觉上仍是一整叠。
+ */
+const maxStackHeight = computed(() => (props.compact ? 76 : 132));
+const stackHeight = computed(() =>
+  Math.min(backHeight.value + Math.max(0, count.value - 1) * backStep.value, maxStackHeight.value),
+);
+const backCards = computed(() => {
+  const fit = Math.floor((stackHeight.value - backHeight.value) / backStep.value) + 1;
+  return Array.from({ length: Math.max(1, Math.min(count.value, fit)) }, (_, i) => i + 1);
+});
 </script>
 
 <template>
@@ -63,7 +76,7 @@ const avatarHeight = computed(() => (props.compact ? 74 : props.center ? 130 : 1
       </div>
 
       <div class="flex flex-col items-center">
-        <div class="relative" :style="{ width: `${backWidth}px`, height: `${backHeight + Math.max(0, count - 1) * backStep}px` }">
+        <div class="relative" :style="{ width: `${backWidth}px`, height: `${stackHeight}px` }">
           <div
             v-for="i in backCards"
             :key="i"

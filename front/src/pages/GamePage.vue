@@ -134,10 +134,10 @@ const handlePlay = (cards: CardType[]) => {
     </div>
 
     <!-- 中央提示与 AI 决策面板 -->
-    <div class="flex-1 flex flex-col items-center justify-center min-h-0 relative">
+    <div class="flex-1 flex flex-col items-center justify-center min-h-0 relative overflow-hidden">
       <div
-        v-if="!store.lastPlayedCards.length"
-        class="text-white/45 font-bold border-2 border-white/15 rounded-lg"
+        v-if="!store.lastPlayedCards.length && !store.isHumanTurn"
+        class="text-white/45 font-bold border-2 border-white/15 rounded-lg pointer-events-none"
         :class="compact ? 'text-xs px-3 py-1' : 'text-lg px-5 py-3'"
       >
         {{ store.message || '等待出牌…' }}
