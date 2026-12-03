@@ -46,6 +46,20 @@ def action_label(action) -> str:
     return f"{names.get(kind, kind)} {rank or ''} ({len(cards)}张)"
 
 
+_shared_policy: DanksModelPolicy | None = None
+_shared_lock = threading.Lock()
+
+
+def get_model_policy() -> "DanksModelPolicy":
+    """所有会话共享一个 ProPolicy，避免每开一局都重新加载权重。"""
+    global _shared_policy
+    if _shared_policy is None:
+        with _shared_lock:
+            if _shared_policy is None:
+                _shared_policy = DanksModelPolicy()
+    return _shared_policy
+
+
 class DanksModelPolicy:
     """线程安全的 ProPolicy 包装；模型只在首次推理时加载。"""
 

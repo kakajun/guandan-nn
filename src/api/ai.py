@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .model_policy import DanksModelPolicy, MODEL_NAME
+from .model_policy import MODEL_NAME, get_model_policy
 from .models import ThinkingActionModel, ThinkingModel
 
 BOMB_TYPES = {"Bomb", "StraightFlush", "FourKings"}
@@ -48,10 +48,20 @@ def rank_value(rank: str | None, current_rank: str) -> int:
 class AiPolicy:
     def __init__(self, model_name: str | None = None):
         self.name = model_name or MODEL_NAME
-        self.model = DanksModelPolicy() if self.name == MODEL_NAME else None
+        self.model = get_model_policy() if self.name == MODEL_NAME else None
 
     def _use_model(self, ctx: dict) -> bool:
         return self.model is not None and ctx.get("stage", "play") not in ("tribute", "back")
+
+    def _model_candidates(self, actions: list[list], ctx: dict) -> tuple[list[list], list[int]]:
+        """规则先缩小候选集，再由权重在 TopN 上做最终决策。"""
+        scored = self.rank_actions(actions, ctx)
+        keep = {index for index, _, _, _ in scored[:100]}
+        keep.update(index for index, action in enumerate(actions) if action[0] == "PASS")
+        if not keep:
+            keep = set(range(min(len(actions), 150)))
+        indices = sorted(keep)
+        return [actions[index] for index in indices], indices
 
     def rank_actions(self, actions: list[list], ctx: dict) -> list[tuple[int, float, str, list[str]]]:
         stage = ctx.get("stage", "play")
@@ -113,9 +123,13 @@ class AiPolicy:
     def choose(self, actions: list[list], ctx: dict) -> tuple[int, ThinkingModel]:
         if self._use_model(ctx):
             try:
-                return self.model.choose(actions, ctx)
+                subset, indices = self._model_candidates(actions, ctx)
+                local_index, thinking = self.model.choose(subset, ctx)
+                if 0 <= local_index < len(indices):
+                    return indices[local_index], thinking
+                raise RuntimeError("模型候选下标越界")
             except Exception as exc:
-                print(f"[AI] 模型推理失败（阶段={ctx.get('stage')}，历史={len(ctx.get('public_history') or [])}），回退规则策略：{exc}")
+                print(f"[AI] 模型推理失败（阶段={ctx.get('stage')}），回退规则策略：{exc}")
         scored = self.rank_actions(actions, ctx)
         if not scored:
             return 0, ThinkingModel(player_idx=ctx.get("seat", 0), chosen_play="无可用动作")
@@ -141,9 +155,10 @@ class AiPolicy:
     def suggestions(self, actions: list[list], ctx: dict) -> ThinkingModel:
         if self._use_model(ctx):
             try:
-                return self.model.suggestions(actions, ctx)
+                subset, _ = self._model_candidates(actions, ctx)
+                return self.model.suggestions(subset, ctx)
             except Exception as exc:
-                print(f"[AI] 模型推荐失败（阶段={ctx.get('stage')}，历史={len(ctx.get('public_history') or [])}），回退规则策略：{exc}")
+                print(f"[AI] 模型推荐失败（阶段={ctx.get('stage')}），回退规则策略：{exc}")
         scored = self.rank_actions(actions, ctx)
         scored = [row for row in scored if row[3]]
         top = scored[:6]
