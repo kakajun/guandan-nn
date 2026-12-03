@@ -5,6 +5,8 @@ export interface Card {
   uid: string;
   rank: string;
   suit: string;
+  /** 智能插牌后的组号，-1 或未设置表示没分组；只用于前端展示 */
+  group?: number;
 }
 
 export interface Player {

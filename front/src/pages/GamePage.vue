@@ -205,7 +205,6 @@ const handlePlay = (cards: CardType[]) => {
         :level="store.level"
         :can-pass="store.canPass"
         :action-label="store.actionLabel"
-        :groups="store.arrangeGroups"
         @play="handlePlay"
         @pass="store.passTurn()"
         @suggest="store.cycleSuggestion()"

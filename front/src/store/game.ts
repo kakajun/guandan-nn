@@ -5,9 +5,14 @@ import {
   type GameStateModel,
   type CardModel,
   type ThinkingActionModel,
-  type ArrangeGroupModel,
 } from '../api/game';
 import { sfx } from '../lib/sfx';
+
+/** 插牌后的一个位置：牌面标签 + 所属组号（-1 表示不在任何组里）。 */
+export interface ArrangeSlot {
+  label: string;
+  group: number;
+}
 
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A', 'B', 'R'];
 const BOMB_TYPES = new Set(['Bomb', 'StraightFlush', 'FourKings']);
@@ -44,8 +49,9 @@ export const useGameStore = defineStore('game', {
     shakeAt: number;
     playedCounts: Record<string, number>;
     legalActions: LegalAction[];
-    handOrder: string[];
-    arrangeGroups: ArrangeGroupModel[];
+    /** 插牌后的手牌顺序，按牌面标签记录，出牌后只删不改 */
+    arrangeSlots: ArrangeSlot[];
+    arrangeSeq: number;
     arrangeEnabled: boolean;
   } => ({
     gameId: null,
@@ -72,23 +78,38 @@ export const useGameStore = defineStore('game', {
     hasSynced: false,
     shakeAt: 0,
     playedCounts: {},
-    handOrder: [],
-    arrangeGroups: [],
+    arrangeSlots: [],
+    arrangeSeq: 0,
     arrangeEnabled: false,
   }),
 
   getters: {
     currentPlayer: (state) => state.players[state.currentPlayerIndex],
     humanPlayer: (state) => state.players.find((p) => p.isHuman),
-    /** 智能插牌后的手牌顺序：按分组展平，没出现在顺序里的牌补在最后。 */
+    /**
+     * 插牌后的手牌顺序。顺序按「牌面标签」记，不按 uid：后端 uid 是按当前
+     * 手牌重新编号的，出掉一张同名牌后旧 uid 会失效，手牌顺序就会乱跳。
+     */
     orderedHand: (state) => {
       const hand = state.players.find((p) => p.isHuman)?.hand ?? [];
-      if (!state.handOrder.length) return hand;
-      const index = new Map(state.handOrder.map((uid, i) => [uid, i]));
-      const tail = Number.MAX_SAFE_INTEGER;
-      return [...hand].sort(
-        (a, b) => (index.get(a.uid) ?? tail) - (index.get(b.uid) ?? tail),
-      );
+      if (!state.arrangeSlots.length) return hand;
+      const buckets = new Map<string, Card[]>();
+      for (const card of hand) {
+        const list = buckets.get(card.id) ?? [];
+        list.push(card);
+        buckets.set(card.id, list);
+      }
+      const out: Card[] = [];
+      const used = new Set<Card>();
+      for (const slot of state.arrangeSlots) {
+        const card = buckets.get(slot.label)?.shift();
+        if (!card) continue;
+        used.add(card);
+        out.push({ ...card, group: slot.group });
+      }
+      // 没进插牌序列的牌（比如进贡刚收到的）放最后
+      for (const card of hand) if (!used.has(card)) out.push({ ...card, group: -1 });
+      return out;
     },
     opponent1: (state) => state.players[1],
     opponent2: (state) => state.players[2],
@@ -119,6 +140,9 @@ export const useGameStore = defineStore('game', {
   actions: {
     async initGame(modelName?: string) {
       try {
+        this.arrangeEnabled = false;
+        this.arrangeSlots = [];
+        this.arrangeSeq++;
         const state = await gameApi.startGame(modelName);
         this.gameId = state.game_id;
         this.hasSynced = false;
@@ -143,8 +167,6 @@ export const useGameStore = defineStore('game', {
       this.suggestions = [];
       this.suggestIndex = -1;
       this.suggestedUids = [];
-      this.handOrder = [];
-      this.arrangeGroups = [];
 
       this.status = backend.is_over ? 'settlement' : 'playing';
       this.currentPlayerIndex = backend.current_player;
@@ -194,12 +216,17 @@ export const useGameStore = defineStore('game', {
         }
       }
 
-      this.playEventSounds(previous, first);
+      // 手牌变了只修剪插牌序列，绝不重新分组：重新分组会按新牌重算覆盖，
+      // 托管连出几手时整排牌就会来回跳。
+      if (this.arrangeEnabled) this.pruneArrange();
+      else this.arrangeSlots = [];
 
-      // 插过牌就保持下去：每次手牌更新后重新算一遍，用户不用每轮重点。
-      if (this.arrangeEnabled && !backend.is_over && this.currentPlayerIndex === 0) {
+      // 本局打完手牌清空后序列会归零，新一局发完牌时补一次分组
+      if (this.arrangeEnabled && !this.arrangeSlots.length && this.isHumanTurn && !backend.is_over) {
         this.arrangeHand(true);
       }
+
+      this.playEventSounds(previous, first);
     },
 
     playEventSounds(
@@ -238,11 +265,16 @@ export const useGameStore = defineStore('game', {
 
     async arrangeHand(silent = false) {
       if (!this.gameId || this.winnerId !== null || !this.isHumanTurn) return;
+      const seq = ++this.arrangeSeq;
       try {
         const result = await gameApi.arrange(this.gameId);
-        this.handOrder = result.order;
-        this.arrangeGroups = result.groups;
+        // 连点或期间已经出了牌，只认最后一次请求
+        if (seq !== this.arrangeSeq) return;
+        this.arrangeSlots = result.groups.flatMap((group, index) =>
+          group.cards.map((card) => ({ label: card.id, group: index })),
+        );
         this.arrangeEnabled = true;
+        this.pruneArrange();
         // 插牌后原来的推荐是按旧手牌算的，清掉让下一次重新取
         this.suggestions = [];
         this.suggestIndex = -1;
@@ -251,6 +283,35 @@ export const useGameStore = defineStore('game', {
       } catch (error) {
         console.error('智能插牌失败', error);
       }
+    },
+
+    /**
+     * 把插牌序列对齐到当前手牌：出掉的牌删掉，多出来的牌补到末尾，
+     * 剩下的相对顺序一张都不动。这是「托管连出几手顺序不乱跳」的关键。
+     */
+    pruneArrange() {
+      const hand = this.humanPlayer?.hand ?? [];
+      if (!hand.length || !this.arrangeSlots.length) {
+        this.arrangeSlots = [];
+        return;
+      }
+      const remaining = new Map<string, number>();
+      for (const card of hand) remaining.set(card.id, (remaining.get(card.id) ?? 0) + 1);
+      const kept: ArrangeSlot[] = [];
+      for (const slot of this.arrangeSlots) {
+        const left = remaining.get(slot.label) ?? 0;
+        if (left <= 0) continue;
+        remaining.set(slot.label, left - 1);
+        kept.push(slot);
+      }
+      const tail: ArrangeSlot[] = [];
+      for (const card of hand) {
+        const left = remaining.get(card.id) ?? 0;
+        if (left <= 0) continue;
+        remaining.set(card.id, left - 1);
+        tail.push({ label: card.id, group: -1 });
+      }
+      this.arrangeSlots = [...kept, ...tail];
     },
 
     async cycleSuggestion() {

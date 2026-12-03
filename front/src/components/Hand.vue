@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { Card as CardType } from '../types';
-import type { ArrangeGroupModel } from '../api/game';
 import Card from './Card.vue';
 import { stackGroups, slotCount } from '../lib/utils';
 import { useStage } from '../composables/useStage';
@@ -17,7 +16,6 @@ const props = defineProps<{
   level?: string;
   canPass?: boolean;
   actionLabel?: string;
-  groups?: ArrangeGroupModel[];
 }>();
 
 const emit = defineEmits<{
@@ -35,22 +33,14 @@ watch(() => props.pickIds, (ids) => {
   selectedCards.value = new Set(ids);
 });
 
-/** 每张牌属于智能插牌的哪一组（没有插牌时为空）。 */
-const groupIndexOf = computed(() => {
-  const map = new Map<string, number>();
-  props.groups?.forEach((group, index) => {
-    for (const card of group.cards) map.set(card.uid, index);
-  });
-  return map;
-});
-
 /**
  * 列 key。插牌后按「组 + 点数」分列：两组可能都含 4（C4/S4 与 D4/H4），
  * 只按点数会叠在同一列，分组就看不出来了。没插牌时退回按点数。
+ * 组号由 store 直接挂在牌上（按位置给，不用 uid，出牌后不会变）。
  */
 const columnKey = (card: CardType) => {
-  const group = groupIndexOf.value.get(card.uid);
-  return group === undefined ? `r:${card.rank}` : `g${group}:${card.rank}`;
+  const group = card.group;
+  return group === undefined || group < 0 ? `r:${card.rank}` : `g${group}:${card.rank}`;
 };
 
 const groupOfKey = (key: string) => {
