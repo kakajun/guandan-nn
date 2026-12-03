@@ -34,6 +34,25 @@ watch(
   },
 );
 
+// 三家对手用 LivLiv 骨骼角色（资源在 public/chars，许可见同目录 LICENSE.md）
+const CHARACTERS = {
+  max: { name: 'Max', src: '/chars/max.livliv', poster: '/chars/max.cover.webp' },
+  stella: { name: 'Stella', src: '/chars/stella.livliv', poster: '/chars/stella.cover.webp' },
+  kujiraq: { name: 'Kujira Q', src: '/chars/kujiraq.livliv', poster: '/chars/kujiraq.cover.webp' },
+} as const;
+
+const AVATAR = {
+  next: { ...CHARACTERS.max, fallback: botOne },
+  partner: { ...CHARACTERS.stella, fallback: botTwo },
+  previous: { ...CHARACTERS.kujiraq, fallback: botOne },
+};
+
+/** 结算时赢家笑、其他人沮丧 */
+const moodFor = (seat: number): 'neutral' | 'smile' | 'sad' => {
+  if (store.status !== 'settlement' || store.winnerId === null) return 'neutral';
+  return store.winnerId === seat ? 'smile' : 'sad';
+};
+
 const playerName = (seat: number) => store.players[seat]?.name ?? `玩家 ${seat}`;
 const finishText = computed(() =>
   store.finishOrder.map((seat, index) => `${index + 1}. ${playerName(seat)}`).join('  '),
@@ -83,30 +102,34 @@ const handlePlay = (cards: CardType[]) => {
       <Seat
         :player="store.opponent1"
         label="下家"
-        :avatar="botOne"
+        :avatar="AVATAR.next"
         :played="store.lastPlayedCardsByPlayer[1]"
         :level="store.level"
         :compact="compact"
+        :mood="moodFor(1)"
+        :startle="store.shakeAt"
       />
       <Seat
         :player="store.opponent2"
         label="对家"
-        :avatar="botTwo"
+        :avatar="AVATAR.partner"
         :played="store.lastPlayedCardsByPlayer[2]"
         :level="store.level"
         :compact="compact"
+        :mood="moodFor(2)"
+        :startle="store.shakeAt"
         center
-        avatar-filter="hue-rotate(95deg) drop-shadow(0 4px 6px rgba(0,0,0,0.35))"
       />
       <Seat
         :player="store.opponent3"
         label="上家"
-        :avatar="botOne"
+        :avatar="AVATAR.previous"
         :played="store.lastPlayedCardsByPlayer[3]"
         :level="store.level"
         :compact="compact"
+        :mood="moodFor(3)"
+        :startle="store.shakeAt"
         mirror
-        avatar-filter="hue-rotate(210deg) drop-shadow(0 4px 6px rgba(0,0,0,0.35))"
       />
     </div>
 

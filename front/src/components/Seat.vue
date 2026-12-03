@@ -2,17 +2,27 @@
 import { computed } from 'vue';
 import type { Card, Player } from '../types';
 import CardView from './Card.vue';
+import BotAvatar from './BotAvatar.vue';
+
+interface AvatarConfig {
+  name: string;
+  src: string;
+  poster?: string;
+  fallback: string;
+}
 
 const props = defineProps<{
   player?: Player;
-  avatar: string;
+  avatar: AvatarConfig;
   label: string;
   played: Card[] | null;
   level: string;
   compact?: boolean;
   mirror?: boolean;
   center?: boolean;
-  avatarFilter?: string;
+  mood?: 'neutral' | 'smile' | 'sad' | 'angry' | 'shy';
+  /** 炸弹等震动事件计数，传进去播一次受惊动作 */
+  startle?: number;
 }>();
 
 const count = computed(() => props.player?.cardsCount ?? 0);
@@ -27,12 +37,15 @@ const avatarHeight = computed(() => (props.compact ? 74 : props.center ? 130 : 1
   <div class="relative flex flex-col items-center shrink-0" :style="{ maxWidth: compact ? '110px' : '200px' }">
     <div class="flex items-start" :class="[compact ? 'gap-1' : 'gap-2', mirror ? 'flex-row-reverse' : '']">
       <div class="flex flex-col items-center shrink-0">
-        <img
-          :src="avatar"
-          :alt="label"
-          class="object-contain select-none"
-          :style="{ height: `${avatarHeight}px`, filter: avatarFilter || 'drop-shadow(0 4px 6px rgba(0,0,0,0.35))' }"
-          draggable="false"
+        <BotAvatar
+          :name="avatar.name"
+          :src="avatar.src"
+          :poster="avatar.poster"
+          :fallback="avatar.fallback"
+          :height="avatarHeight"
+          :is-turn="!!player?.isTurn"
+          :mood="mood"
+          :startle="startle"
         />
         <div
           class="rounded-full bg-black/45 text-white font-bold whitespace-nowrap"

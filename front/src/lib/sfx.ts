@@ -34,6 +34,8 @@ const BASE = '/sfx/';
 class SfxEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private wave: Uint8Array | null = null;
   private noise: AudioBuffer | null = null;
   private unlocked = false;
   private mutedState = false;
@@ -80,6 +82,20 @@ class SfxEngine {
     if (this.master) this.master.gain.value = this.volume;
   }
 
+  /** 当前输出响度（0~1），给 LivLiv 立绘做口型用 */
+  level(): number {
+    const analyser = this.analyser;
+    const wave = this.wave;
+    if (!analyser || !wave || !this.ctx || this.ctx.state !== 'running') return 0;
+    analyser.getByteTimeDomainData(wave);
+    let sum = 0;
+    for (let i = 0; i < wave.length; i++) {
+      const v = (wave[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / wave.length) * 4.5);
+  }
+
   /** 首次交互时创建 AudioContext（此时浏览器才允许出声） */
   unlock() {
     if (this.unlocked) {
@@ -98,10 +114,17 @@ class SfxEngine {
       comp.ratio.value = 5;
       comp.attack.value = 0.004;
       comp.release.value = 0.22;
-      master.connect(comp);
+      // 分析器串在 master 与压缩器之间：不改音色，实时取响度给立绘做口型
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.55;
+      master.connect(analyser);
+      analyser.connect(comp);
       comp.connect(ctx.destination);
       this.ctx = ctx;
       this.master = master;
+      this.analyser = analyser;
+      this.wave = new Uint8Array(analyser.fftSize);
       this.noise = this.makeNoise(1);
       this.unlocked = true;
       void ctx.resume();

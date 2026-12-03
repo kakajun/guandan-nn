@@ -1,9 +1,16 @@
+import os
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 
 from .models import ActionRequest, GameStartRequest, GameStateModel, ThinkingModel
 from .model_policy import MODEL_NAME
 from .session import SessionManager
+
+ROOT = Path(__file__).resolve().parents[2]
+FRONT_DIST = Path(os.getenv("FRONT_DIST", ROOT / "front" / "dist"))
 
 app = FastAPI(title="掼蛋 AI 对战服务", version="1.0.0")
 app.add_middleware(
@@ -70,3 +77,20 @@ def _get(game_id: str):
         return sessions.get(game_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# 单容器部署时由 FastAPI 一并托管构建好的前端；本地开发仍走 Vite dev server。
+if FRONT_DIST.is_dir():
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend(full_path: str):
+        root = FRONT_DIST.resolve()
+        target = (root / full_path).resolve()
+        if target != root and root in target.parents and target.is_file():
+            return FileResponse(target)
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        index = root / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(status_code=404, detail="前端文件不存在")
