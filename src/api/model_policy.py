@@ -20,6 +20,23 @@ DEFAULT_CHECKPOINT = ROOT / "models" / "top10_selector_v3_online.pt"
 
 JOKER_RANKS = {"B": "BJ", "SB": "BJ", "R": "RJ", "HR": "RJ"}
 
+RANK_POWER = {
+    "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+    "T": 10, "J": 11, "Q": 12, "K": 13, "A": 14, "B": 16, "R": 17,
+}
+SUPER_TYPES = {"Bomb", "StraightFlush", "FourKings"}
+
+
+def _rank_power(rank, current_rank) -> int:
+    """牌力：级牌按 15 计，大小王在 16/17。"""
+    if not rank:
+        return 0
+    text = str(rank).upper().replace("10", "T")
+    if text == str(current_rank).upper().replace("10", "T"):
+        return 15
+    return RANK_POWER.get(text, 0)
+
+
 
 def model_rank(value) -> str | None:
     if value is None:
@@ -135,7 +152,40 @@ class DanksModelPolicy:
         ids = [int(action.index) for action in normalized]
         if chosen not in ids or chosen >= len(actions):
             raise RuntimeError("模型返回了非法动作下标")
+        chosen = self._prefer_lower_lead(chosen, actions, record, ctx)
         return chosen, self._thinking(record, actions, chosen, ctx, include_pass)
+
+    def _prefer_lower_lead(self, chosen: int, actions: list[list], record, ctx: dict) -> int:
+        """领出时同牌型优先出牌力低的，避免模型甩大牌把控制权浪费掉。
+
+        只在没人压牌（自己掌握牌权）时生效，且只在模型评估过的候选里换；
+        跟牌必须压过对手，同型更低的牌本来就不合法，因此不动。
+        """
+        if ctx.get("greater_action"):
+            return chosen
+        kind = actions[chosen][0]
+        if kind == "PASS" or kind in SUPER_TYPES:
+            return chosen
+        size = len(action_cards(actions[chosen]))
+        if size <= 0:
+            return chosen
+        current_rank = ctx.get("current_rank", "2")
+        best, best_power = chosen, _rank_power(actions[chosen][1], current_rank)
+        slots = record.get("ordered_candidate_indices") or []
+        mask = record.get("mask") or []
+        for i in range(min(len(slots), len(mask))):
+            if mask[i] <= 0:
+                continue
+            index = int(slots[i])
+            if not 0 <= index < len(actions):
+                continue
+            other_kind, other_rank = actions[index][0], actions[index][1]
+            if other_kind != kind or len(action_cards(actions[index])) != size:
+                continue
+            power = _rank_power(other_rank, current_rank)
+            if power < best_power:
+                best, best_power = index, power
+        return best
 
     def _thinking(self, record, actions, chosen, ctx, include_pass) -> ThinkingModel:
         raw_logits = record.get("experience_logits")
@@ -152,7 +202,13 @@ class DanksModelPolicy:
         if not include_pass:
             valid = [row for row in valid if actions[row[0]][0] != "PASS"] or valid
         peak = max(score for _, score in valid)
-        scored = [(index, math.exp(score - peak)) for index, score in valid[:6]]
+        weights = {index: math.exp(score - peak) for index, score in valid}
+        # chosen 是最终决定（含牌理修正），推荐列表第一条必须跟它一致，
+        # 否则前端从 top_actions[0] 取出的还是模型原始偏好。
+        rest = sorted(((i, w) for i, w in weights.items() if i != chosen),
+                      key=lambda kv: kv[1], reverse=True)
+        scored = [(chosen, weights.get(chosen, 1.0))] + rest
+        scored = scored[:6]
         total = sum(weight for _, weight in scored) or 1.0
         top = [
             ThinkingActionModel(

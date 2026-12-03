@@ -9,13 +9,17 @@ from collections import Counter
 from ..guandan.engine.table import Table
 from ..guandan.engine.types import Card
 from .ai import AiPolicy
+from .arrange import TYPE_CN, arrange_hand
 from .model_policy import MODEL_NAME, model_rank
 from .models import (
+    ArrangeGroupModel,
+    ArrangeModel,
     CardModel,
     GameStateModel,
     LegalActionModel,
     PlayModel,
     PlayerModel,
+    ThinkingActionModel,
     ThinkingModel,
 )
 
@@ -70,6 +74,7 @@ class GuandanSession:
         self.public_history: list[dict] = []
         self.last_act: dict | None = None
         self.thinking: ThinkingModel | None = None
+        self.arrangement: list | None = None
         self.round = 1
         self.message = ""
         self._step_guard = 0
@@ -142,6 +147,7 @@ class GuandanSession:
 
     def _apply_index(self, index: int) -> None:
         self.last_act = None
+        self.arrangement = None
         self._step_guard += 1
         if self._step_guard > 20000:
             raise RuntimeError("对局步数异常，已中止")
@@ -236,8 +242,69 @@ class GuandanSession:
     def suggest(self) -> ThinkingModel:
         if self.table.state.current_pos != 0 or self.last_act is None:
             raise ValueError("当前不是你的回合")
+        # 插过牌且自己掌握牌权时，直接按组好的牌型推荐；跟牌要压过对手，仍走模型。
+        if self.arrangement and self.table.state.greater_action.type is None:
+            arranged = self._arrangement_suggestion()
+            if arranged is not None:
+                return arranged
         actions = list(self.last_act.get("actionList") or [])
         return self.policy.suggestions(actions, self._context(0))
+
+    def arrange(self) -> ArrangeModel:
+        """智能插牌：把手牌按手数最少的牌型分组，并给出重排后的顺序。"""
+        if self.table.state.current_pos != 0 or self.last_act is None:
+            raise ValueError("当前不是你的回合")
+        hand = [str(card) for card in self.table.players[0].hand_cards]
+        groups = arrange_hand(hand, self.table.rank)
+        self.arrangement = groups
+        models = _card_models([label for _, _, labels in groups for label in labels], "hand")
+        cursor = 0
+        out = []
+        for kind, rank, labels in groups:
+            cards = models[cursor:cursor + len(labels)]
+            cursor += len(labels)
+            name = TYPE_CN.get(kind, kind)
+            out.append(ArrangeGroupModel(
+                type=kind,
+                type_cn=name,
+                rank=rank,
+                label=f"{name} {rank or ''} ({len(labels)}张)".strip(),
+                cards=cards,
+            ))
+        return ArrangeModel(
+            groups=out,
+            order=[card.uid for card in models],
+            hand_count=len(hand),
+        )
+
+    def _arrangement_suggestion(self) -> ThinkingModel | None:
+        groups = self.arrangement or []
+        if not groups:
+            return None
+        hand = sorted(str(card) for card in self.table.players[0].hand_cards)
+        flat = sorted(label for _, _, labels in groups for label in labels)
+        if flat != hand:
+            self.arrangement = None
+            return None
+        rows = []
+        total = 0.0
+        for index, (kind, rank, labels) in enumerate(groups[:6]):
+            weight = 1.0 / (index + 1)
+            total += weight
+            name = TYPE_CN.get(kind, kind)
+            rows.append((weight, ThinkingActionModel(
+                play=f"{name} {rank or ''} ({len(labels)}张)".strip(),
+                prob=0.0,
+                regret=0.0,
+                cards=list(labels),
+            )))
+        for weight, item in rows:
+            item.prob = round(weight / total, 4)
+        return ThinkingModel(
+            player_idx=0,
+            chosen_play=rows[0][1].play,
+            top_actions=[item for _, item in rows],
+        )
 
     # ---------- DTO ----------
 

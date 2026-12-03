@@ -54,14 +54,12 @@ class AiPolicy:
         return self.model is not None and ctx.get("stage", "play") not in ("tribute", "back")
 
     def _model_candidates(self, actions: list[list], ctx: dict) -> tuple[list[list], list[int]]:
-        """规则先缩小候选集，再由权重在 TopN 上做最终决策。"""
-        scored = self.rank_actions(actions, ctx)
-        keep = {index for index, _, _, _ in scored[:100]}
-        keep.update(index for index, action in enumerate(actions) if action[0] == "PASS")
-        if not keep:
-            keep = set(range(min(len(actions), 150)))
-        indices = sorted(keep)
-        return [actions[index] for index in indices], indices
+        """把完整合法动作交给模型内置的结构化 ranker，由它自己选 TopN。
+
+        以前先用启发式打分截断到前 100 个候选，但那套打分按张数加权，
+        单张、小对子很容易被裁掉，模型只能在剩下的偏大牌型里挑。
+        """
+        return list(actions), list(range(len(actions)))
 
     def rank_actions(self, actions: list[list], ctx: dict) -> list[tuple[int, float, str, list[str]]]:
         stage = ctx.get("stage", "play")

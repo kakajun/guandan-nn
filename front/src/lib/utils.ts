@@ -14,32 +14,40 @@ export interface CardStack {
   firstIndex: number;
 }
 
-/** 同点数的牌收进同一列，纵向叠放。 */
-export function stackGroups(cards: readonly Card[]): CardStack[] {
+/** 同点数（或同一列 key）的牌收进同一列，纵向叠放。 */
+export function stackGroups(
+  cards: readonly Card[],
+  keyOf: (card: Card, index: number) => string = (card) => card.rank,
+): CardStack[] {
+  const keys = cards.map((card, index) => keyOf(card, index));
   const size = new Map<string, number>();
-  for (const card of cards) size.set(card.rank, (size.get(card.rank) ?? 0) + 1);
+  for (const key of keys) size.set(key, (size.get(key) ?? 0) + 1);
 
   const seen = new Map<string, number>();
   const firstIndex = new Map<string, number>();
 
   return cards.map((card, index) => {
-    const layer = seen.get(card.rank) ?? 0;
-    seen.set(card.rank, layer + 1);
-    const groupSize = size.get(card.rank) ?? 1;
-    if (!firstIndex.has(card.rank)) firstIndex.set(card.rank, index);
+    const key = keys[index];
+    const layer = seen.get(key) ?? 0;
+    seen.set(key, layer + 1);
+    const groupSize = size.get(key) ?? 1;
+    if (!firstIndex.has(key)) firstIndex.set(key, index);
 
     return {
       layer,
       groupSize,
       lift: groupSize - 1 - layer,
       isFirst: layer === 0,
-      firstIndex: firstIndex.get(card.rank) ?? index,
+      firstIndex: firstIndex.get(key) ?? index,
     };
   });
 }
 
-export function slotCount(cards: readonly Card[]): number {
-  return new Set(cards.map((card) => card.rank)).size;
+export function slotCount(
+  cards: readonly Card[],
+  keyOf: (card: Card, index: number) => string = (card) => card.rank,
+): number {
+  return new Set(cards.map((card, index) => keyOf(card, index))).size;
 }
 
 export function rankLabel(rank: string): string {

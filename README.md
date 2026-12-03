@@ -4,6 +4,7 @@
 
 - 后端：`src/api/` FastAPI 会话层 + `src/guandan/engine/` DanKS 规则引擎（进贡、还贡、接风、升级、过 A、逢人配）。
 - 前端：`front/` Vue 3 + TypeScript + Vite + Pinia，四人牌桌、记牌器、推荐出牌与托管。
+- 智能插牌：手牌按「手数最少」拆成牌型组（引擎 `first_actions` 枚举 + 随机重启贪心），组间留空隙显示；插过后出牌自动重算，领出时推荐直接按组序走。
 - AI：默认使用 `models/top10_selector_v3_online.pt`（DanKS V3 Top10 在线权重），由 `DanKS/`、`DanKSPro/` 随工程内置推理；进贡/还贡阶段仍走规则策略。另保留 `rule-smart` / `rule-basic` 作为回退。
 
 ## 运行
@@ -30,7 +31,8 @@ npm run dev
 | `POST /api/game/start` | 开新局，body 可选 `{"model_name":"rule-smart"}` |
 | `GET /api/game/{id}/state` | 当前公开状态 |
 | `POST /api/game/{id}/action` | `{"card_ids":["S3","H3"]}`；空数组为过牌 |
-| `GET /api/game/{id}/suggest` | 推荐动作（不落子） |
+| `GET /api/game/{id}/suggest` | 推荐动作（不落子）；插过牌且自己领出时按组牌方案给 |
+| `GET /api/game/{id}/arrange` | 智能插牌：手牌拆成手数最少的牌型组，返回分组与重排顺序 |
 | `POST /api/game/{id}/ai` | 替当前回合按规则 AI 出一步 |
 
 ## 验证

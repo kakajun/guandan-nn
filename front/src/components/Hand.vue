@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { Card as CardType } from '../types';
+import type { ArrangeGroupModel } from '../api/game';
 import Card from './Card.vue';
 import { stackGroups, slotCount } from '../lib/utils';
 import { useStage } from '../composables/useStage';
@@ -16,12 +17,14 @@ const props = defineProps<{
   level?: string;
   canPass?: boolean;
   actionLabel?: string;
+  groups?: ArrangeGroupModel[];
 }>();
 
 const emit = defineEmits<{
   (e: 'play', cards: CardType[]): void;
   (e: 'pass'): void;
   (e: 'suggest'): void;
+  (e: 'arrange'): void;
 }>();
 
 const selectedCards = ref<Set<string>>(new Set());
@@ -32,8 +35,43 @@ watch(() => props.pickIds, (ids) => {
   selectedCards.value = new Set(ids);
 });
 
-const sortedCards = computed(() => props.cards ?? []);
-const stacks = computed(() => stackGroups(sortedCards.value));
+/** 每张牌属于智能插牌的哪一组（没有插牌时为空）。 */
+const groupIndexOf = computed(() => {
+  const map = new Map<string, number>();
+  props.groups?.forEach((group, index) => {
+    for (const card of group.cards) map.set(card.uid, index);
+  });
+  return map;
+});
+
+/**
+ * 列 key。插牌后按「组 + 点数」分列：两组可能都含 4（C4/S4 与 D4/H4），
+ * 只按点数会叠在同一列，分组就看不出来了。没插牌时退回按点数。
+ */
+const columnKey = (card: CardType) => {
+  const group = groupIndexOf.value.get(card.uid);
+  return group === undefined ? `r:${card.rank}` : `g${group}:${card.rank}`;
+};
+
+const groupOfKey = (key: string) => {
+  if (!key.startsWith('g')) return -1;
+  return Number(key.slice(1).split(':')[0]);
+};
+
+const sortedCards = computed(() => {
+  const list = props.cards ?? [];
+  if (list.length <= 1) return list;
+  // 智能插牌后同一组里可能 6、7 交替（钢板），而渲染按列叠放，
+  // 必须先把同一列的牌归到一起，否则位置会往回排、叠成一团。
+  const slot = new Map<string, number>();
+  let next = 0;
+  for (const card of list) {
+    const key = columnKey(card);
+    if (!slot.has(key)) slot.set(key, next++);
+  }
+  return [...list].sort((a, b) => (slot.get(columnKey(a)) ?? 0) - (slot.get(columnKey(b)) ?? 0));
+});
+const stacks = computed(() => stackGroups(sortedCards.value, columnKey));
 const { stage, compact } = useStage();
 
 const CARD_ASPECT = 116 / 159;
@@ -45,7 +83,7 @@ const cardWidth = computed(() => cardHeight.value * CARD_ASPECT);
 const dupStep = computed(() => cardHeight.value * (compact.value ? 0.22 : 0.2));
 
 const overlapOffset = computed(() => {
-  const n = slotCount(sortedCards.value);
+  const n = slotCount(sortedCards.value, columnKey);
   if (n <= 1) return 0;
   const available = (stage.w || 1280) - (compact.value ? 40 : 64);
   const maxStep = cardWidth.value * (compact.value ? 0.3 : 0.38);
@@ -55,9 +93,35 @@ const overlapOffset = computed(() => {
 });
 
 const stripWidth = computed(() => {
-  const n = slotCount(sortedCards.value);
+  const n = slotCount(sortedCards.value, columnKey);
   if (n <= 0) return 0;
-  return (n - 1) * (cardWidth.value + overlapOffset.value) + cardWidth.value;
+  return (n - 1) * (cardWidth.value + overlapOffset.value) + cardWidth.value + gapTotal.value;
+});
+
+const groupGap = computed(() => (compact.value ? 5 : 10));
+
+const gapBeforeSlot = computed(() => {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const card of sortedCards.value) {
+    const key = columnKey(card);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  const gaps = [0];
+  for (let i = 1; i < keys.length; i++) {
+    const prev = groupOfKey(keys[i - 1]);
+    const cur = groupOfKey(keys[i]);
+    const extra = prev >= 0 && cur >= 0 && cur !== prev ? groupGap.value : 0;
+    gaps[i] = gaps[i - 1] + extra;
+  }
+  return gaps;
+});
+
+const gapTotal = computed(() => {
+  const gaps = gapBeforeSlot.value;
+  return gaps.length ? gaps[gaps.length - 1] : 0;
 });
 
 const cardStyles = computed(() => {
@@ -67,14 +131,15 @@ const cardStyles = computed(() => {
   const slots = new Map<string, number>();
   let nextSlot = 0;
   const slotOf = list.map((card) => {
-    const key = card.rank;
+    const key = columnKey(card);
     if (!slots.has(key)) slots.set(key, nextSlot++);
     return slots.get(key)!;
   });
 
   let prevX = 0;
   return list.map((_, index) => {
-    const x = slotOf[index] * step;
+    const slot = slotOf[index];
+    const x = slot * step + (gapBeforeSlot.value[slot] ?? 0);
     const marginLeft = index === 0 ? 0 : x - (prevX + width);
     prevX = x;
     const stack = stacks.value[index];
@@ -212,6 +277,13 @@ const canPlay = computed(() => selectedCards.value.size > 0 && !!props.isTurn);
         :class="compact ? 'px-4 py-1 text-sm' : 'px-5 py-2'"
       >
         {{ actionLabel || '出牌' }}
+      </button>
+      <button
+        @click="emit('arrange')"
+        class="bg-sky-500 hover:bg-sky-600 text-white rounded-full font-bold shadow-lg"
+        :class="compact ? 'px-3 py-1 text-sm' : 'px-4 py-2'"
+      >
+        插牌
       </button>
       <button
         @click="askSuggest"

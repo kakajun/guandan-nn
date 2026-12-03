@@ -32,6 +32,20 @@ export interface ThinkingModel {
   top_actions: ThinkingActionModel[];
 }
 
+export interface ArrangeGroupModel {
+  type: string;
+  type_cn: string;
+  rank: string | null;
+  label: string;
+  cards: CardModel[];
+}
+
+export interface ArrangeModel {
+  groups: ArrangeGroupModel[];
+  order: string[];
+  hand_count: number;
+}
+
 export interface PlayerModel {
   id: string;
   name: string;
@@ -95,6 +109,11 @@ export const gameApi = {
 
   async suggest(gameId: string): Promise<ThinkingModel> {
     const response = await axios.get<ThinkingModel>(`${API_BASE_URL}/game/${gameId}/suggest`);
+    return response.data;
+  },
+
+  async arrange(gameId: string): Promise<ArrangeModel> {
+    const response = await axios.get<ArrangeModel>(`${API_BASE_URL}/game/${gameId}/arrange`);
     return response.data;
   },
 };

@@ -5,6 +5,7 @@ import {
   type GameStateModel,
   type CardModel,
   type ThinkingActionModel,
+  type ArrangeGroupModel,
 } from '../api/game';
 import { sfx } from '../lib/sfx';
 
@@ -43,6 +44,9 @@ export const useGameStore = defineStore('game', {
     shakeAt: number;
     playedCounts: Record<string, number>;
     legalActions: LegalAction[];
+    handOrder: string[];
+    arrangeGroups: ArrangeGroupModel[];
+    arrangeEnabled: boolean;
   } => ({
     gameId: null,
     isAutoPlay: false,
@@ -68,11 +72,24 @@ export const useGameStore = defineStore('game', {
     hasSynced: false,
     shakeAt: 0,
     playedCounts: {},
+    handOrder: [],
+    arrangeGroups: [],
+    arrangeEnabled: false,
   }),
 
   getters: {
     currentPlayer: (state) => state.players[state.currentPlayerIndex],
     humanPlayer: (state) => state.players.find((p) => p.isHuman),
+    /** 智能插牌后的手牌顺序：按分组展平，没出现在顺序里的牌补在最后。 */
+    orderedHand: (state) => {
+      const hand = state.players.find((p) => p.isHuman)?.hand ?? [];
+      if (!state.handOrder.length) return hand;
+      const index = new Map(state.handOrder.map((uid, i) => [uid, i]));
+      const tail = Number.MAX_SAFE_INTEGER;
+      return [...hand].sort(
+        (a, b) => (index.get(a.uid) ?? tail) - (index.get(b.uid) ?? tail),
+      );
+    },
     opponent1: (state) => state.players[1],
     opponent2: (state) => state.players[2],
     opponent3: (state) => state.players[3],
@@ -126,6 +143,8 @@ export const useGameStore = defineStore('game', {
       this.suggestions = [];
       this.suggestIndex = -1;
       this.suggestedUids = [];
+      this.handOrder = [];
+      this.arrangeGroups = [];
 
       this.status = backend.is_over ? 'settlement' : 'playing';
       this.currentPlayerIndex = backend.current_player;
@@ -176,6 +195,11 @@ export const useGameStore = defineStore('game', {
       }
 
       this.playEventSounds(previous, first);
+
+      // 插过牌就保持下去：每次手牌更新后重新算一遍，用户不用每轮重点。
+      if (this.arrangeEnabled && !backend.is_over && this.currentPlayerIndex === 0) {
+        this.arrangeHand(true);
+      }
     },
 
     playEventSounds(
@@ -209,6 +233,23 @@ export const useGameStore = defineStore('game', {
         window.setTimeout(() => {
           if (this.isAutoPlay && this.currentPlayerIndex === 0) this.triggerAi();
         }, 1000);
+      }
+    },
+
+    async arrangeHand(silent = false) {
+      if (!this.gameId || this.winnerId !== null || !this.isHumanTurn) return;
+      try {
+        const result = await gameApi.arrange(this.gameId);
+        this.handOrder = result.order;
+        this.arrangeGroups = result.groups;
+        this.arrangeEnabled = true;
+        // 插牌后原来的推荐是按旧手牌算的，清掉让下一次重新取
+        this.suggestions = [];
+        this.suggestIndex = -1;
+        this.suggestedUids = [];
+        if (!silent) sfx.play('suggest');
+      } catch (error) {
+        console.error('智能插牌失败', error);
       }
     },
 

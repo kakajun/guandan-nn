@@ -47,6 +47,20 @@ class ThinkingModel(BaseModel):
     top_actions: list[ThinkingActionModel] = Field(default_factory=list)
 
 
+class ArrangeGroupModel(BaseModel):
+    type: str
+    type_cn: str = ""
+    rank: str | None = None
+    label: str = ""
+    cards: list[CardModel] = Field(default_factory=list)
+
+
+class ArrangeModel(BaseModel):
+    groups: list[ArrangeGroupModel] = Field(default_factory=list)
+    order: list[str] = Field(default_factory=list)
+    hand_count: int = 0
+
+
 class GameStateModel(BaseModel):
     game_id: str
     is_over: bool = False

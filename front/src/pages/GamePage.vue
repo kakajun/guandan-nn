@@ -196,7 +196,7 @@ const handlePlay = (cards: CardType[]) => {
       </div>
       <Hand
         v-if="store.humanPlayer"
-        :cards="store.humanPlayer.hand"
+        :cards="store.orderedHand"
         :isHuman="true"
         :isTurn="store.isHumanTurn"
         :pick-ids="store.suggestedUids"
@@ -205,9 +205,11 @@ const handlePlay = (cards: CardType[]) => {
         :level="store.level"
         :can-pass="store.canPass"
         :action-label="store.actionLabel"
+        :groups="store.arrangeGroups"
         @play="handlePlay"
         @pass="store.passTurn()"
         @suggest="store.cycleSuggestion()"
+        @arrange="store.arrangeHand()"
       />
     </div>
 

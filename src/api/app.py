@@ -5,7 +5,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from .models import ActionRequest, GameStartRequest, GameStateModel, ThinkingModel
+from .models import (
+    ActionRequest,
+    ArrangeModel,
+    GameStartRequest,
+    GameStateModel,
+    ThinkingModel,
+)
 from .model_policy import MODEL_NAME
 from .session import SessionManager
 
@@ -59,6 +65,15 @@ def suggest(game_id: str):
     session = _get(game_id)
     try:
         return session.suggest()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/game/{game_id}/arrange", response_model=ArrangeModel)
+def arrange(game_id: str):
+    session = _get(game_id)
+    try:
+        return session.arrange()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

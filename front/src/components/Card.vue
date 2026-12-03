@@ -95,6 +95,8 @@ const handleClick = () => {
 <template>
   <div
     class="relative shrink-0 select-none transition-transform duration-200"
+    :data-card-rank="isHidden ? '' : card.rank"
+    :data-card-label="isHidden ? '' : card.id"
     :class="[
       isHidden ? '' : 'cursor-pointer hover:-translate-y-2',
       isSelected ? '-translate-y-6' : '',
