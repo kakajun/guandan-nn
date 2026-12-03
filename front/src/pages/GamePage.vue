@@ -78,14 +78,14 @@ const handlePlay = (cards: CardType[]) => {
     :class="[compact ? 'px-2 py-1' : 'p-3', shaking ? 'table-shake' : '']"
     :style="{ height: 'var(--app-h, 100dvh)' }"
   >
-    <!-- 顶部：级牌、局数、记牌器 -->
-    <div class="shrink-0 z-20 flex flex-col" :class="compact ? 'gap-1' : 'gap-2'">
-      <div class="flex items-center justify-center gap-3 text-white">
-        <span class="rounded-full bg-amber-500 text-black font-black px-3 py-0.5" :class="compact ? 'text-xs' : 'text-sm'">
+    <!-- 顶部：级牌、局数、记牌器。文字与记牌器并排，省下一行高度 -->
+    <div class="shrink-0 z-20 flex items-center justify-between gap-2" :class="compact ? 'gap-1' : 'gap-3'">
+      <div class="flex items-center gap-2 text-white min-w-0">
+        <span class="rounded-full bg-amber-500 text-black font-black px-3 py-0.5 shrink-0" :class="compact ? 'text-xs' : 'text-sm'">
           {{ store.level }} 级
         </span>
-        <span class="font-bold" :class="compact ? 'text-xs' : 'text-base'">第 {{ store.round }} 局</span>
-        <span class="text-white/80" :class="compact ? 'text-[11px]' : 'text-sm'">{{ trickText }}</span>
+        <span class="font-bold shrink-0" :class="compact ? 'text-xs' : 'text-base'">第 {{ store.round }} 局</span>
+        <span class="text-white/80 truncate" :class="compact ? 'text-[11px]' : 'text-sm'">{{ trickText }}</span>
       </div>
       <RankCounter
         :counts="store.remainingByRank"
@@ -135,6 +135,16 @@ const handlePlay = (cards: CardType[]) => {
 
     <!-- 中央提示与 AI 决策面板 -->
     <div class="flex-1 flex flex-col items-center justify-center min-h-0 relative overflow-hidden">
+      <!-- 桌面当前这一手牌：手机横屏只显示这一份，各家不再各占一行 -->
+      <div v-if="store.lastPlayedCards.length" class="flex flex-wrap justify-center gap-0.5 max-w-[80%] pointer-events-none">
+        <CardView
+          v-for="card in store.lastPlayedCards"
+          :key="card.uid"
+          :card="card"
+          size="played"
+          :level="store.level"
+        />
+      </div>
       <div
         v-if="!store.lastPlayedCards.length && !store.isHumanTurn"
         class="text-white/45 font-bold border-2 border-white/15 rounded-lg pointer-events-none"
@@ -163,11 +173,19 @@ const handlePlay = (cards: CardType[]) => {
     </div>
 
     <!-- 自己 -->
-    <div class="shrink-0 z-30 flex flex-col items-center">
-      <div v-if="store.isHumanTurn" class="text-yellow-300 font-bold animate-bounce mb-1" :class="compact ? 'text-xs' : 'text-base'">
+    <div class="relative shrink-0 z-30 flex flex-col items-center">
+      <div
+        v-if="store.isHumanTurn && !compact"
+        class="text-yellow-300 font-bold animate-bounce mb-1"
+        :class="compact ? 'text-xs' : 'text-base'"
+      >
         {{ store.message || '轮到你出牌' }}
       </div>
-      <div v-if="store.lastPlayedCardsByPlayer[0]?.length" class="flex flex-wrap justify-center gap-0.5 mb-1 max-w-full">
+      <!-- 自己上轮出的牌：手机端由桌面中央统一显示，宽屏才浮在手牌上方 -->
+      <div
+        v-if="store.lastPlayedCardsByPlayer[0]?.length && !compact"
+        class="absolute bottom-full left-0 right-0 mb-1 flex flex-wrap justify-center gap-0.5 max-w-full pointer-events-none"
+      >
         <CardView
           v-for="card in store.lastPlayedCardsByPlayer[0]!"
           :key="card.uid"

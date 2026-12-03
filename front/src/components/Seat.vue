@@ -99,7 +99,11 @@ const backCards = computed(() => {
       </div>
     </div>
 
-    <div v-if="played?.length" class="flex flex-wrap justify-center gap-0.5 mt-1 max-w-full">
+    <!-- 手机横屏空间不够，各家出牌统一由桌面中央显示；此处只在宽屏保留 -->
+    <div
+      v-if="played?.length && !compact"
+      class="absolute top-full left-1/2 -translate-x-1/2 mt-1 flex flex-wrap justify-center gap-0.5 w-max max-w-[60vw] pointer-events-none"
+    >
       <CardView
         v-for="card in played"
         :key="card.uid"

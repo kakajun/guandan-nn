@@ -21,7 +21,7 @@ const cells = computed(() =>
 </script>
 
 <template>
-  <div class="w-full flex justify-center">
+  <div class="flex justify-end shrink-0">
     <div
       class="flex w-fit max-w-full overflow-hidden rounded-md bg-white/95 shadow-md ring-1 ring-black/15"
     >
@@ -31,7 +31,7 @@ const cells = computed(() =>
         class="flex flex-col items-center"
         :class="[
           i > 0 ? 'border-l border-gray-200' : '',
-          compact ? 'w-[25px]' : 'w-[34px]',
+          compact ? 'w-[22px]' : 'w-[30px]',
           cell.isLevel ? 'bg-amber-50' : '',
         ]"
       >
