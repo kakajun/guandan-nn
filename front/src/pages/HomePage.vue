@@ -57,8 +57,8 @@ const startGame = () => {
         </button>
 
         <div v-if="!compact" class="text-center text-sm opacity-60 mt-4">
-          <p>Stage 1: Core Engine Demo</p>
-          <p>Play against simple bots locally.</p>
+          <p>四人两副牌，规则由 DanKS 掼蛋引擎判定。</p>
+          <p>点「推荐」可查看合法出牌方案。</p>
         </div>
       </div>
     </div>

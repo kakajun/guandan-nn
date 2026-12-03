@@ -58,6 +58,7 @@ export interface GameStateModel {
   played_by_seat: (PlayModel | null)[];
   finish_order: number[];
   scores: number[];
+  played_counts: Record<string, number>;
   thinking: ThinkingModel | null;
   message: string;
 }

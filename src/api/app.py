@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .models import ActionRequest, GameStartRequest, GameStateModel, ThinkingModel
+from .model_policy import MODEL_NAME
 from .session import SessionManager
 
 app = FastAPI(title="掼蛋 AI 对战服务", version="1.0.0")
@@ -13,7 +14,7 @@ app.add_middleware(
 )
 
 sessions = SessionManager()
-MODELS = ["rule-smart", "rule-basic"]
+MODELS = [MODEL_NAME, "rule-smart", "rule-basic"]
 
 
 @app.get("/api/models")

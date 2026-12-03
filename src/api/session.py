@@ -9,6 +9,7 @@ from collections import Counter
 from ..guandan.engine.table import Table
 from ..guandan.engine.types import Card
 from .ai import AiPolicy
+from .model_policy import MODEL_NAME, model_rank
 from .models import (
     CardModel,
     GameStateModel,
@@ -56,7 +57,7 @@ class GuandanSession:
 
     def __init__(self, model_name: str | None = None):
         self.id = uuid.uuid4().hex
-        self.model_name = model_name or "rule-smart"
+        self.model_name = model_name or MODEL_NAME
         self.policy = AiPolicy(self.model_name)
         self.table = Table(first_player=0)
         for seat, name in enumerate(SEAT_NAMES):
@@ -66,6 +67,7 @@ class GuandanSession:
         self.finish_order: list[int] = []
         self.played_by_seat: list = [None, None, None, None]
         self.played_counts: Counter[str] = Counter()
+        self.public_history: list[dict] = []
         self.last_act: dict | None = None
         self.thinking: ThinkingModel | None = None
         self.round = 1
@@ -88,17 +90,32 @@ class GuandanSession:
                 continue
             if stage == "beginning":
                 self.played_counts = Counter()
+                self.public_history = []
             elif stage == "play":
+                # notify_play 会给四个座位各广播一次，只在行动者自己的那条消息里记录。
+                seat = int(body.get("curPos", -1))
+                if seat not in range(4) or message.seat != seat:
+                    continue
                 action = body.get("curAction")
-                seat = body.get("curPos", -1)
-                if action and action[0] not in (None, "PASS") and _action_cards(action):
+                if action and action[0] not in (None, "PASS"):
+                    cards = _action_cards(action)
                     self.played_by_seat[seat] = action
-                    self.played_counts.update(_action_cards(action))
+                    self.played_counts.update(cards)
+                    self.public_history.append(dict(
+                        pos=seat,
+                        kind=str(action[0]),
+                        rank=model_rank(action[1]),
+                        cards=cards,
+                    ))
                     self.message = f"{SEAT_NAMES[seat]} 出牌"
                 elif action and action[0] == "PASS":
+                    self.public_history.append(dict(
+                        pos=seat, kind="PASS", rank="PASS", cards=[],
+                    ))
                     self.message = f"{SEAT_NAMES[seat]} 过牌"
             elif stage == "episodeOver":
                 self.finish_order = list(body.get("order") or [])
+                self.public_history = []
                 self.round += 1
                 self.message = "本局结束，正在结算进贡…"
             elif stage == "gameOver":
@@ -150,6 +167,8 @@ class GuandanSession:
             "greater_pos": state.greater_pos,
             "current_rank": self.table.rank,
             "opponent_min_count": min(opponents) if opponents else 4,
+            "public_counts": [len(player.hand_cards) for player in self.table.players],
+            "public_history": self.public_history,
         }
 
     def _stage(self) -> str:
