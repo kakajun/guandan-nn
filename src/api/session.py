@@ -1,0 +1,298 @@
+"""DanKS 掼蛋引擎与 HTTP DTO 之间的会话适配层。"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from collections import Counter
+
+from ..guandan.engine.table import Table
+from ..guandan.engine.types import Card
+from .ai import AiPolicy
+from .models import (
+    CardModel,
+    GameStateModel,
+    LegalActionModel,
+    PlayModel,
+    PlayerModel,
+    ThinkingModel,
+)
+
+SEAT_NAMES = ("你", "下家 Bot", "对家 Bot", "上家 Bot")
+
+
+def _action_cards(action) -> list[str]:
+    cards = action[2] if len(action) > 2 else None
+    return list(cards) if isinstance(cards, list) else []
+
+
+def _card_models(labels, prefix: str) -> list[CardModel]:
+    used: Counter[str] = Counter()
+    models = []
+    for label in labels:
+        index = used[label]
+        used[label] += 1
+        models.append(CardModel(
+            id=label,
+            uid=f"{prefix}-{label}-{index}",
+            suit=label[0],
+            rank=label[1],
+        ))
+    return models
+
+
+def _play_model(action, prefix: str) -> PlayModel | None:
+    if not action or action[0] in (None, "PASS") or not _action_cards(action):
+        return None
+    return PlayModel(
+        type=action[0],
+        rank=action[1],
+        cards=_card_models(_action_cards(action), prefix),
+    )
+
+
+class GuandanSession:
+    """一局掼蛋：人类固定 0 号位，其余三家由规则 AI 托管。"""
+
+    def __init__(self, model_name: str | None = None):
+        self.id = uuid.uuid4().hex
+        self.model_name = model_name or "rule-smart"
+        self.policy = AiPolicy(self.model_name)
+        self.table = Table(first_player=0)
+        for seat, name in enumerate(SEAT_NAMES):
+            self.table.add_player(name, seat)
+
+        self.game_over = False
+        self.finish_order: list[int] = []
+        self.played_by_seat: list = [None, None, None, None]
+        self.played_counts: Counter[str] = Counter()
+        self.last_act: dict | None = None
+        self.thinking: ThinkingModel | None = None
+        self.round = 1
+        self.message = ""
+        self._step_guard = 0
+
+        self._consume(self.table.start())
+        self._drain_transitions()
+        self._advance_ai()
+
+    # ---------- 引擎消息 ----------
+
+    def _consume(self, messages) -> None:
+        for message in messages:
+            body = message.body
+            kind = body.get("type")
+            stage = body.get("stage")
+            if kind == "act":
+                self.last_act = body
+                continue
+            if stage == "beginning":
+                self.played_counts = Counter()
+            elif stage == "play":
+                action = body.get("curAction")
+                seat = body.get("curPos", -1)
+                if action and action[0] not in (None, "PASS") and _action_cards(action):
+                    self.played_by_seat[seat] = action
+                    self.played_counts.update(_action_cards(action))
+                    self.message = f"{SEAT_NAMES[seat]} 出牌"
+                elif action and action[0] == "PASS":
+                    self.message = f"{SEAT_NAMES[seat]} 过牌"
+            elif stage == "episodeOver":
+                self.finish_order = list(body.get("order") or [])
+                self.round += 1
+                self.message = "本局结束，正在结算进贡…"
+            elif stage == "gameOver":
+                self.game_over = True
+                self.message = "比赛结束"
+            elif stage == "tribute":
+                self.message = "进贡完成"
+            elif stage == "back":
+                self.message = "还贡完成"
+
+        if self.table.state.greater_action.type is None:
+            self.played_by_seat = [None, None, None, None]
+
+    def _drain_transitions(self) -> None:
+        """进贡/洗牌等中间阶段没有 act 消息，继续推进直到有人行动或比赛结束。"""
+        for _ in range(12):
+            if self.game_over or self.last_act is not None:
+                return
+            handler = self.table.loop
+            if handler.__name__ in ("enter_tribute_stage", "start_new_episode_back_2"):
+                self._consume(handler())
+            else:
+                self._consume(handler({}))
+
+    def _apply_index(self, index: int) -> None:
+        self.last_act = None
+        self._step_guard += 1
+        if self._step_guard > 20000:
+            raise RuntimeError("对局步数异常，已中止")
+        self._consume(self.table.loop({"actIndex": index}))
+        self._drain_transitions()
+
+    # ---------- AI ----------
+
+    def _context(self, seat: int) -> dict:
+        state = self.table.state
+        greater = state.greater_action.to_json() if state.greater_action.type else []
+        hand = [str(card) for card in self.table.players[seat].hand_cards]
+        opponents = [
+            len(self.table.players[i].hand_cards)
+            for i in range(4)
+            if i != seat
+        ]
+        return {
+            "seat": seat,
+            "stage": self._stage(),
+            "hand": hand,
+            "greater_action": greater,
+            "greater_pos": state.greater_pos,
+            "current_rank": self.table.rank,
+            "opponent_min_count": min(opponents) if opponents else 4,
+        }
+
+    def _stage(self) -> str:
+        if self.last_act:
+            return str(self.last_act.get("stage", "play")).lower()
+        if self.game_over:
+            return "over"
+        return "play"
+
+    def _advance_ai(self) -> None:
+        for _ in range(20):
+            if self.game_over or self.last_act is None:
+                return
+            seat = self.table.state.current_pos
+            if seat == 0:
+                return
+            actions = list(self.table.legal_moves.action_list)
+            index, thinking = self.policy.choose(actions, self._context(seat))
+            self.thinking = thinking
+            self._apply_index(index)
+
+    # ---------- 对外动作 ----------
+
+    def _resolve_action_index(self, card_ids: list[str], action_index: int | None) -> int:
+        if self.last_act is None:
+            raise ValueError("当前没有待处理的动作")
+        actions = list(self.last_act.get("actionList") or [])
+        if action_index is not None:
+            if not 0 <= action_index < len(actions):
+                raise ValueError("动作序号越界")
+            return action_index
+        if not card_ids:
+            for index, action in enumerate(actions):
+                if action[0] == "PASS":
+                    return index
+            raise ValueError("当前不能过牌")
+        wanted = Counter(card_ids)
+        for index, action in enumerate(actions):
+            if Counter(_action_cards(action)) == wanted:
+                return index
+        raise ValueError("所选牌型不合法，请选择推荐出牌或重新选牌")
+
+    def human_action(self, card_ids: list[str], action_index: int | None = None) -> GameStateModel:
+        if self.game_over:
+            raise ValueError("比赛已结束，请重新开始")
+        if self.table.state.current_pos != 0:
+            raise ValueError("还没轮到你出牌")
+        index = self._resolve_action_index(card_ids, action_index)
+        self.thinking = None
+        self._apply_index(index)
+        self._advance_ai()
+        return self.to_dto()
+
+    def auto_play(self) -> GameStateModel:
+        """托管：替 0 号位按规则 AI 出一步。"""
+        if self.table.state.current_pos != 0 or self.last_act is None:
+            raise ValueError("当前不是你的回合")
+        actions = list(self.last_act.get("actionList") or [])
+        index, thinking = self.policy.choose(actions, self._context(0))
+        self.thinking = thinking
+        result = self.human_action([], index)
+        self.thinking = thinking
+        return result
+
+    def suggest(self) -> ThinkingModel:
+        if self.table.state.current_pos != 0 or self.last_act is None:
+            raise ValueError("当前不是你的回合")
+        actions = list(self.last_act.get("actionList") or [])
+        return self.policy.suggestions(actions, self._context(0))
+
+    # ---------- DTO ----------
+
+    def to_dto(self) -> GameStateModel:
+        table = self.table
+        seat = table.state.current_pos
+        act_list = list(self.last_act.get("actionList") or []) if seat == 0 and self.last_act else []
+        legal = [
+            LegalActionModel(
+                index=index,
+                type=action[0],
+                rank=action[1],
+                cards=_card_models(_action_cards(action), f"a{index}"),
+            )
+            for index, action in enumerate(act_list)
+        ]
+        players = [
+            PlayerModel(
+                id="human" if i == 0 else f"ai-{i}",
+                name=SEAT_NAMES[i],
+                hand=_card_models([str(c) for c in table.players[i].hand_cards], "hand") if i == 0 else [],
+                cards_count=len(table.players[i].hand_cards),
+                is_human=i == 0,
+                is_turn=i == seat,
+                level=Card.RANKS[table.players[i].rank],
+                score=table.players[i].victory,
+            )
+            for i in range(4)
+        ]
+        greater = table.state.greater_action.to_json() if table.state.greater_action.type else None
+        stage = self._stage()
+        hint = {
+            "tribute": "进贡阶段：请选出要进贡的最大牌（红桃级牌不能进贡）",
+            "back": "还贡阶段：请选出一张不大于 10 的牌",
+        }.get(stage, self.message or ("轮到你出牌" if seat == 0 else "Bot 正在思考…"))
+
+        return GameStateModel(
+            game_id=self.id,
+            is_over=self.game_over,
+            winner=self.finish_order[0] if self.game_over and self.finish_order else -1,
+            current_player=seat,
+            phase=stage,
+            level=table.rank,
+            round=self.round,
+            players=players,
+            legal_actions=legal,
+            last_play=_play_model(greater, "last"),
+            last_play_player=table.state.greater_pos,
+            played_by_seat=[
+                _play_model(action, f"seat{seat}") if action is not None else None
+                for seat, action in enumerate(self.played_by_seat)
+            ],
+            finish_order=list(self.finish_order),
+            scores=[player.victory for player in table.players],
+            played_counts=dict(self.played_counts),
+            thinking=self.thinking,
+            message=hint,
+        )
+
+
+class SessionManager:
+    def __init__(self):
+        self._sessions: dict[str, GuandanSession] = {}
+        self._lock = threading.Lock()
+
+    def create(self, model_name: str | None = None) -> GuandanSession:
+        session = GuandanSession(model_name)
+        with self._lock:
+            self._sessions[session.id] = session
+        return session
+
+    def get(self, game_id: str) -> GuandanSession:
+        with self._lock:
+            session = self._sessions.get(game_id)
+        if session is None:
+            raise KeyError("对局不存在或已过期")
+        return session
