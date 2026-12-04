@@ -171,8 +171,12 @@ class DanksModelPolicy:
             return chosen
         current_rank = ctx.get("current_rank", "2")
         best, best_power = chosen, _rank_power(actions[chosen][1], current_rank)
-        slots = record.get("ordered_candidate_indices") or []
-        mask = record.get("mask") or []
+        # 这两个字段可能是 numpy 数组，不能用 `or []`：多元素数组求布尔值会抛
+        # "truth value of an array is ambiguous"，导致每次推理都失败回退规则。
+        slots = record.get("ordered_candidate_indices")
+        mask = record.get("mask")
+        slots = list(slots) if slots is not None else []
+        mask = list(mask) if mask is not None else []
         for i in range(min(len(slots), len(mask))):
             if mask[i] <= 0:
                 continue
