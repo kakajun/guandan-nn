@@ -3,7 +3,8 @@
  *
  * 两条腿走路：
  * 1) 素材音（/sfx/*.mp3）：中文真人语音「对 A」「要不起」「炸弹」+ 甩牌/爆炸/输赢音乐，
- *    来自开源斗地主项目 palemoky/fight-the-landlord（GPL-3.0）的语音包。
+ *    来自开源斗地主项目 palemoky/fight-the-landlord（GPL-3.0）的语音包，
+ *    分女声（/sfx/*.mp3）和男声（/sfx/male/*.mp3）两套，甩牌/爆炸等效果音共用。
  * 2) 合成音（WebAudio 现场生成）：按钮点击、托管开关、推荐这类不需要配音的 UI 反馈。
  *
  * 素材走 WebAudio 解码 + AudioBufferSource，延迟比 <audio> 低，且能叠着播。
@@ -34,7 +35,23 @@ const CORE_CLIPS = [
 ];
 
 const MUTE_KEY = 'poker.sfx.muted';
+const VOICE_KEY = 'poker.sfx.voice';
 const BASE = '/sfx/';
+
+/** 不分音色的效果音：甩牌、炸弹、发牌、输赢、轮次提示 */
+const EFFECT_CLIPS = new Set([
+  'bomb',
+  'deal',
+  'lose',
+  'plane',
+  'play',
+  'straight',
+  'turn',
+  'warning',
+  'win',
+]);
+
+export type Voice = 'female' | 'male';
 
 class SfxEngine {
   private ctx: AudioContext | null = null;
@@ -44,6 +61,7 @@ class SfxEngine {
   private noise: AudioBuffer | null = null;
   private unlocked = false;
   private mutedState = false;
+  private voiceState: Voice = 'female';
   private volume = 0.9;
 
   private clips = new Map<string, AudioBuffer | null>();
@@ -55,6 +73,11 @@ class SfxEngine {
       this.mutedState = localStorage.getItem(MUTE_KEY) === '1';
     } catch {
       this.mutedState = false;
+    }
+    try {
+      this.voiceState = localStorage.getItem(VOICE_KEY) === 'male' ? 'male' : 'female';
+    } catch {
+      this.voiceState = 'female';
     }
     if (typeof document !== 'undefined') {
       const wake = () => this.unlock();
@@ -80,6 +103,41 @@ class SfxEngine {
   toggleMute() {
     this.setMuted(!this.mutedState);
     if (!this.mutedState) this.play('toggle');
+  }
+
+  /** 当前语音包音色 */
+  get voice(): Voice {
+    return this.voiceState;
+  }
+
+  /** 切换女声 / 男声：缓存按音色分键，切换后清掉旧缓存并立刻试听一句 */
+  setVoice(v: Voice) {
+    if (v === this.voiceState) return;
+    this.voiceState = v;
+    try {
+      localStorage.setItem(VOICE_KEY, v);
+    } catch {
+      /* 隐私模式忽略 */
+    }
+    this.clips.clear();
+    this.pending.clear();
+    this.warmed = false;
+    if (!this.mutedState) {
+      this.unlock();
+      this.warmUp();
+      void this.loadClip('pass_buyao').then((buf) => {
+        if (buf) this.clip('pass_buyao');
+      });
+    }
+  }
+
+  toggleVoice() {
+    this.setVoice(this.voiceState === 'female' ? 'male' : 'female');
+  }
+
+  /** 效果音共用；报牌语音按音色分目录（女声在根目录，男声在 male/） */
+  private clipKey(name: string) {
+    return EFFECT_CLIPS.has(name) || this.voiceState === 'female' ? name : `male/${name}`;
   }
 
   setVolume(v: number) {
@@ -142,27 +200,28 @@ class SfxEngine {
   // ---------- 素材音 ----------
 
   private async loadClip(name: string): Promise<AudioBuffer | null> {
-    if (this.clips.has(name)) return this.clips.get(name) ?? null;
-    const running = this.pending.get(name);
+    const key = this.clipKey(name);
+    if (this.clips.has(key)) return this.clips.get(key) ?? null;
+    const running = this.pending.get(key);
     if (running) return running;
 
     const p = (async () => {
       try {
-        const res = await fetch(`${BASE}${name}.mp3`);
+        const res = await fetch(`${BASE}${key}.mp3`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const raw = await res.arrayBuffer();
         const buf = await this.ctx!.decodeAudioData(raw);
-        this.clips.set(name, buf);
+        this.clips.set(key, buf);
         return buf;
       } catch {
         // 缺文件就当没有，不要影响游戏
-        this.clips.set(name, null);
+        this.clips.set(key, null);
         return null;
       } finally {
-        this.pending.delete(name);
+        this.pending.delete(key);
       }
     })();
-    this.pending.set(name, p);
+    this.pending.set(key, p);
     return p;
   }
 
@@ -216,7 +275,7 @@ class SfxEngine {
       else fire();
     };
     // 素材还没下载完时，加载结束再播一次，否则第一次出牌会静音
-    const cached = this.clips.get(name);
+    const cached = this.clips.get(this.clipKey(name));
     if (cached) emit(cached);
     else void this.loadClip(name).then((buf) => { if (buf) emit(buf); });
   }

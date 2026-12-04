@@ -22,6 +22,12 @@ const toggleMute = () => {
   muted.value = sfx.muted;
 };
 
+const voice = ref(sfx.voice);
+const toggleVoice = () => {
+  sfx.toggleVoice();
+  voice.value = sfx.voice;
+};
+
 const shaking = ref(false);
 watch(
   () => store.shakeAt,
@@ -214,6 +220,14 @@ const handlePlay = (cards: CardType[]) => {
 
     <!-- 右下角操作 -->
     <div class="absolute z-40 flex items-center" :class="compact ? 'right-1.5 bottom-1.5 gap-1' : 'right-4 bottom-4 gap-2'">
+      <button
+        @click="toggleVoice"
+        :title="`切换语音音色（当前${voice === 'male' ? '男声' : '女声'}）`"
+        class="rounded-full bg-black/50 text-white border border-white/30 shadow-lg"
+        :class="compact ? 'w-7 h-7 text-[10px]' : 'w-9 h-9 text-xs'"
+      >
+        {{ voice === 'male' ? '男声' : '女声' }}
+      </button>
       <button
         @click="toggleMute"
         class="rounded-full bg-black/50 text-white border border-white/30 shadow-lg"
