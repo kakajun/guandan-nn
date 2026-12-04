@@ -160,6 +160,7 @@ export const useGameStore = defineStore('game', {
         current: this.currentPlayerIndex,
         status: this.status,
         playType: backend.last_play?.type ?? '',
+        playRank: backend.last_play?.rank ?? null,
       };
       const first = !this.hasSynced;
 
@@ -230,7 +231,7 @@ export const useGameStore = defineStore('game', {
     },
 
     playEventSounds(
-      previous: { playSig: string; current: number; status: GameStatus; playType: string },
+      previous: { playSig: string; current: number; status: GameStatus; playType: string; playRank: string | null },
       first: boolean,
     ) {
       this.hasSynced = true;
@@ -240,6 +241,11 @@ export const useGameStore = defineStore('game', {
       if (signature && signature !== previous.playSig) {
         const bomb = BOMB_TYPES.has(previous.playType);
         sfx.clip(bomb ? 'bomb' : 'play', { gain: 0.85 });
+        // 「啪」+ 报牌：炸弹/王炸的音效长，语音压在后面一点
+        sfx.reportPlay(previous.playType, previous.playRank, {
+          gain: 0.95,
+          delay: bomb ? 0.45 : 0.16,
+        });
         if (bomb) this.shakeAt++;
       } else if (signature && signature === previous.playSig && this.currentPlayerIndex !== previous.current) {
         sfx.clip(this.currentPlayerIndex === 0 ? 'pass_guo' : 'pass_buyao');

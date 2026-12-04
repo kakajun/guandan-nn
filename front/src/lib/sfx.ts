@@ -26,6 +26,11 @@ const CORE_CLIPS = [
   'type_straight',
   'type_plane',
   'type_pairstraight',
+  'type_trio_pair',
+  'type_rocket',
+  'guandan_steelplate',
+  'guandan_threepair',
+  'guandan_straightflush',
 ];
 
 const MUTE_KEY = 'poker.sfx.muted';
@@ -192,26 +197,46 @@ class SfxEngine {
     }
     const ctx = this.ctx;
     if (ctx.state === 'suspended') void ctx.resume();
-    const start = () => {
-      const buf = this.clips.get(name);
-      if (!buf) {
-        void this.loadClip(name);
-        return;
-      }
-      try {
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        const g = ctx.createGain();
-        g.gain.value = opts.gain ?? 1;
-        src.connect(g);
-        g.connect(this.master!);
-        src.start();
-      } catch {
-        /* 单次失败不影响游戏 */
-      }
+    const emit = (buf: AudioBuffer) => {
+      if (this.mutedState || !this.master) return;
+      const fire = () => {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          const g = ctx.createGain();
+          g.gain.value = opts.gain ?? 1;
+          src.connect(g);
+          g.connect(this.master!);
+          src.start();
+        } catch {
+          /* 单次失败不影响游戏 */
+        }
+      };
+      if (opts.delay) setTimeout(fire, opts.delay * 1000);
+      else fire();
     };
-    if (opts.delay) setTimeout(start, opts.delay * 1000);
-    else start();
+    // 素材还没下载完时，加载结束再播一次，否则第一次出牌会静音
+    const cached = this.clips.get(name);
+    if (cached) emit(cached);
+    else void this.loadClip(name).then((buf) => { if (buf) emit(buf); });
+  }
+
+  /**
+   * 出牌报牌：单张/对子/三张带点数（「对 A」「三张 K」），其余按牌型报。
+   * 掼蛋特有的钢板/三连对/同花顺用本地生成的语音，通用牌型沿用真人语音包。
+   */
+  reportPlay(type: string, rank: string | null, opts: { gain?: number; delay?: number } = {}) {
+    let name: string | null = null;
+    if (type === 'Single' || type === 'Pair' || type === 'Trips') {
+      let key = rank ?? '';
+      if (key === 'BJ' || key === 'B' || key === 'SB') key = 'joker_small';
+      else if (key === 'RJ' || key === 'R' || key === 'HR') key = 'joker_big';
+      else if (key === 'T' || key === '10') key = '10';
+      if (key) name = `${type === 'Single' ? 'single' : type === 'Pair' ? 'pair' : 'trio'}_${key}`;
+    } else {
+      name = TYPE_CLIPS[type] ?? null;
+    }
+    if (name) this.clip(name, opts);
   }
 
   // ---------- 合成音（UI 反馈） ----------
@@ -340,6 +365,17 @@ class SfxEngine {
     this.tone(t + 0.09, { type: 'triangle', from: 1318, dur: 0.14, gain: 0.18 });
   }
 }
+
+/** 牌型对应的报牌语音。斗地主素材里没有掼蛋特有的钢板/三连对/同花顺，用 TTS 补的。 */
+const TYPE_CLIPS: Record<string, string> = {
+  Straight: 'type_straight',
+  ThreePair: 'guandan_threepair',
+  TwoTrips: 'guandan_steelplate',
+  StraightFlush: 'guandan_straightflush',
+  ThreeWithTwo: 'type_trio_pair',
+  Bomb: 'type_bomb',
+  FourKings: 'type_rocket',
+};
 
 /** 点数 3~15 对应的语音文件后缀 */
 export const RANK_KEY: Record<number, string> = {
