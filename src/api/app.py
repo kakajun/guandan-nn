@@ -12,7 +12,7 @@ from .models import (
     GameStateModel,
     ThinkingModel,
 )
-from .model_policy import MODEL_NAME
+from .model_policy import MODEL_NAME, get_model_policy
 from .session import SessionManager
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +28,15 @@ app.add_middleware(
 
 sessions = SessionManager()
 MODELS = [MODEL_NAME, "rule-smart", "rule-basic"]
+
+
+@app.on_event("startup")
+def warmup_model():
+    """启动时把模型加载好，避免第一次托管/AI 出牌卡十几秒。"""
+    try:
+        get_model_policy().warmup()
+    except Exception as exc:
+        print(f"[AI] 模型预热失败，首次推理仍会加载：{exc}")
 
 
 @app.get("/api/models")

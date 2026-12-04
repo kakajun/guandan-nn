@@ -103,6 +103,11 @@ class DanksModelPolicy:
         )
         return self._policy
 
+    def warmup(self):
+        """服务启动时加载权重，首次请求不必等十几秒。"""
+        with self._lock:
+            self._load()
+
     def _prepare(self, actions: list[list], ctx: dict):
         from DanKSPro.adapter import public_context, wire_actions
 
