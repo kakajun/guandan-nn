@@ -35,7 +35,6 @@ const CORE_CLIPS = [
 ];
 
 const MUTE_KEY = 'poker.sfx.muted';
-const VOICE_KEY = 'poker.sfx.voice';
 const BASE = '/sfx/';
 
 /** 不分音色的效果音：甩牌、炸弹、发牌、输赢、轮次提示 */
@@ -61,7 +60,6 @@ class SfxEngine {
   private noise: AudioBuffer | null = null;
   private unlocked = false;
   private mutedState = false;
-  private voiceState: Voice = 'female';
   private volume = 0.9;
 
   private clips = new Map<string, AudioBuffer | null>();
@@ -73,11 +71,6 @@ class SfxEngine {
       this.mutedState = localStorage.getItem(MUTE_KEY) === '1';
     } catch {
       this.mutedState = false;
-    }
-    try {
-      this.voiceState = localStorage.getItem(VOICE_KEY) === 'male' ? 'male' : 'female';
-    } catch {
-      this.voiceState = 'female';
     }
     if (typeof document !== 'undefined') {
       const wake = () => this.unlock();
@@ -105,39 +98,12 @@ class SfxEngine {
     if (!this.mutedState) this.play('toggle');
   }
 
-  /** 当前语音包音色 */
-  get voice(): Voice {
-    return this.voiceState;
-  }
-
-  /** 切换女声 / 男声：缓存按音色分键，切换后清掉旧缓存并立刻试听一句 */
-  setVoice(v: Voice) {
-    if (v === this.voiceState) return;
-    this.voiceState = v;
-    try {
-      localStorage.setItem(VOICE_KEY, v);
-    } catch {
-      /* 隐私模式忽略 */
-    }
-    this.clips.clear();
-    this.pending.clear();
-    this.warmed = false;
-    if (!this.mutedState) {
-      this.unlock();
-      this.warmUp();
-      void this.loadClip('pass_buyao').then((buf) => {
-        if (buf) this.clip('pass_buyao');
-      });
-    }
-  }
-
-  toggleVoice() {
-    this.setVoice(this.voiceState === 'female' ? 'male' : 'female');
-  }
-
-  /** 效果音共用；报牌语音按音色分目录（女声在根目录，男声在 male/） */
-  private clipKey(name: string) {
-    return EFFECT_CLIPS.has(name) || this.voiceState === 'female' ? name : `male/${name}`;
+  /**
+   * 效果音共用；报牌语音按角色音色分目录（女声在根目录，男声在 male/）。
+   * 音色由调用方按出牌座位指定，不再是全局开关。
+   */
+  private clipKey(name: string, voice: Voice = 'female') {
+    return EFFECT_CLIPS.has(name) || voice === 'female' ? name : `male/${name}`;
   }
 
   setVolume(v: number) {
@@ -199,8 +165,8 @@ class SfxEngine {
 
   // ---------- 素材音 ----------
 
-  private async loadClip(name: string): Promise<AudioBuffer | null> {
-    const key = this.clipKey(name);
+  private async loadClip(name: string, voice: Voice = 'female'): Promise<AudioBuffer | null> {
+    const key = this.clipKey(name, voice);
     if (this.clips.has(key)) return this.clips.get(key) ?? null;
     const running = this.pending.get(key);
     if (running) return running;
@@ -247,7 +213,7 @@ class SfxEngine {
    * 播一段素材。
    * gain 默认 1；delay 用于把语音压在甩牌音之后，听起来像「啪」+「对 A」。
    */
-  clip(name: string, opts: { gain?: number; delay?: number } = {}) {
+  clip(name: string, opts: { gain?: number; delay?: number; voice?: Voice } = {}) {
     if (this.mutedState || !name) return;
     if (import.meta.env.DEV) console.debug('[sfx]', name);
     if (!this.ctx || !this.master) {
@@ -275,16 +241,17 @@ class SfxEngine {
       else fire();
     };
     // 素材还没下载完时，加载结束再播一次，否则第一次出牌会静音
-    const cached = this.clips.get(this.clipKey(name));
+    const voice = opts.voice ?? 'female';
+    const cached = this.clips.get(this.clipKey(name, voice));
     if (cached) emit(cached);
-    else void this.loadClip(name).then((buf) => { if (buf) emit(buf); });
+    else void this.loadClip(name, voice).then((buf) => { if (buf) emit(buf); });
   }
 
   /**
    * 出牌报牌：单张/对子/三张带点数（「对 A」「三张 K」），其余按牌型报。
    * 掼蛋特有的钢板/三连对/同花顺用本地生成的语音，通用牌型沿用真人语音包。
    */
-  reportPlay(type: string, rank: string | null, opts: { gain?: number; delay?: number } = {}) {
+  reportPlay(type: string, rank: string | null, opts: { gain?: number; delay?: number; voice?: Voice } = {}) {
     let name: string | null = null;
     if (type === 'Single' || type === 'Pair' || type === 'Trips') {
       let key = rank ?? '';

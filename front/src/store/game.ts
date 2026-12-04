@@ -6,7 +6,10 @@ import {
   type CardModel,
   type ThinkingActionModel,
 } from '../api/game';
-import { sfx } from '../lib/sfx';
+import { sfx, type Voice } from '../lib/sfx';
+
+/** 三家对手中只有下家 Max 是男声（seat 1），其余包括自己都用女声。 */
+const SEAT_VOICE: Voice[] = ['female', 'male', 'female', 'female'];
 
 /** 插牌后的一个位置：牌面标签 + 所属组号（-1 表示不在任何组里）。 */
 export interface ArrangeSlot {
@@ -240,15 +243,21 @@ export const useGameStore = defineStore('game', {
       const signature = this.lastPlayedCards.map((card) => card.uid).join(',');
       if (signature && signature !== previous.playSig) {
         const bomb = BOMB_TYPES.has(previous.playType);
+        // 报牌音色跟着出牌的人走：Max（下家）男声，其余女声
+        const voice = SEAT_VOICE[this.lastPlayerIndex ?? 0] ?? 'female';
         sfx.clip(bomb ? 'bomb' : 'play', { gain: 0.85 });
         // 「啪」+ 报牌：炸弹/王炸的音效长，语音压在后面一点
         sfx.reportPlay(previous.playType, previous.playRank, {
           gain: 0.95,
           delay: bomb ? 0.45 : 0.16,
+          voice,
         });
         if (bomb) this.shakeAt++;
       } else if (signature && signature === previous.playSig && this.currentPlayerIndex !== previous.current) {
-        sfx.clip(this.currentPlayerIndex === 0 ? 'pass_guo' : 'pass_buyao');
+        // 过牌的人是上一轮轮到的那位（previous.current）
+        sfx.clip(this.currentPlayerIndex === 0 ? 'pass_guo' : 'pass_buyao', {
+          voice: SEAT_VOICE[previous.current] ?? 'female',
+        });
       }
 
       if (this.currentPlayerIndex === 0 && previous.current !== 0 && this.status === 'playing') {
